@@ -152,7 +152,7 @@ def get_modified_columns(old_line, new_line):
     
     return modified_columns
 
-def parse_coverage_and_generate_report(coverage_path, modified_lines, output_path='pr_coverage.out'):
+def parse_coverage_and_generate_report(coverage_path, modified_lines, output_path='pr_coverage.out', repo=''):
     """解析coverage.out文件，计算覆盖率并生成覆盖率报告"""
     logging.info(f"Starting to parse coverage file: {coverage_path}")
     total_modified_blocks = 0
@@ -198,8 +198,21 @@ def parse_coverage_and_generate_report(coverage_path, modified_lines, output_pat
 
                     seen_blocks.add((file_name, (start_line, end_line, start_column, end_column)))
 
+                    ## 解决 modified_lines 为 llm-proxy/pkg/session/util.go, 而 file_name为 github.com/matrixone-cloud/matrixflow/llm-proxy/pkg/session/util.go 的问题
+                    formated_file_name = file_name
+                    if len(repo) > 0 and file_name.startswith(repo):
+                        # 去掉 repo 前缀后的文件名
+                        formated_file_name = file_name[len(repo):]
+                        if formated_file_name.startswith("/"):
+                            formated_file_name = formated_file_name[1:]
+                    target_file = None
                     if file_name in modified_lines:
-                        for modified_line, mincol, maxcol in modified_lines[file_name]:
+                        target_file = file_name
+                    elif formated_file_name is not None and formated_file_name in modified_lines:
+                        target_file = formated_file_name
+
+                    if target_file is not None:
+                        for modified_line, mincol, maxcol in modified_lines[target_file]:
                             # 判断是否在行范围内
                             if start_line < modified_line < end_line:
                                 # 整行被覆盖，无需检查列号
@@ -250,7 +263,7 @@ def normalize_path(path, prefix='github.com/matrixorigin/matrixone/'):
         return path[len(prefix):]
     return os.path.normpath(path)
 
-def diff_coverage(diff_path, coverage_path, output_path='pr_coverage.out', ignore_path='.ignore'):
+def diff_coverage(diff_path, coverage_path, output_path='pr_coverage.out', ignore_path='.ignore', repo=''):
     try:
         # 解析diff文件，获取修改和新增的行号
         modified_lines = parse_diff(diff_path, ignore_path)
@@ -261,7 +274,7 @@ def diff_coverage(diff_path, coverage_path, output_path='pr_coverage.out', ignor
             return 0,0,1
 
         # 解析coverage.out文件，计算覆盖率并生成覆盖率报告
-        total_modified_lines, covered_modified_lines, coverage_percentage = parse_coverage_and_generate_report(coverage_path, modified_lines, output_path)
+        total_modified_lines, covered_modified_lines, coverage_percentage = parse_coverage_and_generate_report(coverage_path, modified_lines, output_path, repo)
 
         
         # 输出结果
@@ -379,15 +392,22 @@ if __name__ == "__main__":
         help='Minimal coverage percentage required. Default to 0.75.'
     )
 
+    parser.add_argument(
+        '-repo',
+        type=str,
+        default='',
+        help='Repository path. Help to check file_name executed. Example is "github.com/matrixorigin/matrixone", or "github.com/matrixone-cloud/matrixflow".'
+    )
+
     args = parser.parse_args()
 
     total_blocks, covered_blocks, coverage_percentage = merge_coverage_files('merged_coverage.out', *args.coverage_files)
-    logging.info(f"Total modified blocks: {total_blocks}, Covered blocks: {covered_blocks}, Coverage: {coverage_percentage:.2f}%")
+    logging.info(f"Total modified blocks: {total_blocks}, Covered blocks: {covered_blocks}, Coverage: {coverage_percentage:.2f} [0-1]")
 
     # 调用主函数
     diff_path = args.diff_path  # 可以根据实际情况修改路径
     coverage_path = 'merged_coverage.out'  # 可以根据实际情况修改路径
-    total_modified_lines, covered_modified_lines, coverage_percentage = diff_coverage(diff_path, coverage_path)
+    total_modified_lines, covered_modified_lines, coverage_percentage = diff_coverage(diff_path, coverage_path, repo=args.repo)
     logging.info(f"total_modified_lines: {total_modified_lines}, covered_modified_lines: {covered_modified_lines}, coverage_percentage:{coverage_percentage}")
 
     if coverage_percentage <= args.minimal_coverage:
